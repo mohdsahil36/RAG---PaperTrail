@@ -1,11 +1,12 @@
-from rag_assistant.generation.llm_client import LLMError, answer_with_tools, generate_answer, stream_answer
+import re
+import json
+from rag_assistant.generation.llm_client import LLMError, answer_with_tools, generate_answer, stream_answer, rewrite_query_with_history
 from rag_assistant.generation.prompt_builder import build_prompt, build_stream_prompt
 from rag_assistant.generation.system_prompts import NOT_FOUND_ANSWER
 from rag_assistant.schemas.ask_schema import AskResponse,Source
 from rag_assistant.services.search_documents_service import search_documents
 from rag_assistant.storage.vector_store import SearchResult, get_parent_chunk_by_id
-import re
-import json
+from rag_assistant.services.session_store import get_conversation_history, append_conversation_turn, get_user_memories, get_user_memories
 
 # finds [1], [12], ... in answer text; (\d+) is the number we keep
 _CITATION_RE = re.compile(r"\[(\d+)\]")
@@ -38,12 +39,16 @@ def _citations_from_answer(answer:str,chunk_count:int)->list[int]:
 
 
 
-def ask_question(question:str,k:int,document_id:str|None=None)->AskResponse:
-    chunks=search_documents(question=question,k=k,document_id=document_id)
+def ask_question(question:str,k:int,document_id:str|None=None,session_id:str|None=None, user_id:str|None=None)->AskResponse:
+    history=get_conversation_history(session_id) if session_id else []
+    memories = get_user_memories(user_id) if user_id else []
+    search_query = rewrite_query_with_history(question, history) if history else question
+    chunks=search_documents(question=search_query,k=k,document_id=document_id)
+
     if not chunks:
         return _not_found(question)
     chunks=_enrich_with_parent_text(chunks)
-    system_prompt,user_prompt=build_prompt(question,chunks)
+    system_prompt,user_prompt=build_prompt(question,chunks,history,memories)
     llm_response=generate_answer(system_prompt,user_prompt)
     if not llm_response.found: # chunks were found but they do not have the answer
         return _not_found(question)
@@ -62,16 +67,23 @@ def ask_question(question:str,k:int,document_id:str|None=None)->AskResponse:
             end_page=chunk["end_page"],
             document_id=chunk["document_id"],
         ))
-    return AskResponse(question=question,answer=llm_response.answer,found=True,sources=sources)
+    if session_id and user_id:
+        # append user turn first, then assistant — order matters for the model to see the conversation correctly
+        append_conversation_turn(session_id, user_id, "user", question)
+        append_conversation_turn(session_id, user_id, "assistant", llm_response.answer)
+    return AskResponse(question=question, answer=llm_response.answer, found=True, sources=sources, session_id=session_id, user_id=user_id)
 
-def stream_ask_question_events(question:str,k:int,document_id:str|None=None):
+def stream_ask_question_events(question:str,k:int,document_id:str|None=None,session_id:str|None=None,user_id:str|None=None):
     try:
-        chunks=search_documents(question=question,k=k,document_id=document_id)
+        history=get_conversation_history(session_id) if session_id else []
+        memories=get_user_memories(user_id) if user_id else []
+        search_query = rewrite_query_with_history(question, history) if history else question
+        chunks=search_documents(question=search_query,k=k,document_id=document_id)
         if not chunks:
             yield f"data: {json.dumps({'type':'done','found':False,'sources':[]})}\n\n"
             return
         chunks=_enrich_with_parent_text(chunks)
-        system_prompt,user_prompt=build_stream_prompt(question,chunks)
+        system_prompt,user_prompt=build_stream_prompt(question,chunks,history,memories)
         full_answer:list[str]=[]
         for token in stream_answer(system_prompt,user_prompt):
             full_answer.append(token)
@@ -89,6 +101,9 @@ def stream_ask_question_events(question:str,k:int,document_id:str|None=None):
             }
             for n in citations
         ]
+        if session_id and user_id:
+            append_conversation_turn(session_id, user_id, "user", question)
+            append_conversation_turn(session_id, user_id, "assistant", "".join(full_answer))
         yield f"data: {json.dumps({'type':'done','found':True,'sources':sources})}\n\n"
     except LLMError as e:
         yield f"data: {json.dumps({'type':'error','message':str(e)})}\n\n"

@@ -11,6 +11,8 @@ export interface AskRequest {
   question: string;
   k?: number;
   document_id?: string | null;
+  session_id?: string | null;
+  user_id?: string | null;
 }
 
 /** Response body of `POST /answer`. */

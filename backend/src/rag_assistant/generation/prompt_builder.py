@@ -17,19 +17,22 @@ def _format_history(history:list[ConversationTurn])->str:
 
     return "\n".join(lines)
 
-def _user_prompt(question:str,chunks:list[SearchResult],history:list[ConversationTurn]=[])->str:
+def _user_prompt(question:str,chunks:list[SearchResult],history:list[ConversationTurn]=[],memories:list[str]=[])->str:
     if not chunks:
         raise ValueError("No chunks received!")
     base = f"Context:\n{format_chunks(chunks)}"
+    # inject long-term user facts between RAG context and conversation history
+    if memories:
+        base += f"\n\nWhat we know about you:\n" + "\n".join(f"- {m}" for m in memories)
     if history:
         base += f"\n\nConversation so far:\n{_format_history(history)}"
     # same user message for JSON and stream — only the system prompt differs
     return base + f"\n\nQuestion: {question}"
 
-def build_prompt(question:str, chunks:list[SearchResult],history:list[ConversationTurn]=[])->tuple[str,str]:
-    return SYSTEM_PROMPT,_user_prompt(question,chunks,history)
+def build_prompt(question:str, chunks:list[SearchResult],history:list[ConversationTurn]=[],memories:list[str]=[])->tuple[str,str]:
+    return SYSTEM_PROMPT,_user_prompt(question,chunks,history,memories)
 
-def build_stream_prompt(question:str, chunks:list[SearchResult],history:list[ConversationTurn]=[])->tuple[str,str]:
+def build_stream_prompt(question:str, chunks:list[SearchResult],history:list[ConversationTurn]=[],memories:list[str]=[])->tuple[str,str]:
     # twin of build_prompt for /answer/stream
-    return STREAM_SYSTEM_PROMPT,_user_prompt(question,chunks,history)
+    return STREAM_SYSTEM_PROMPT,_user_prompt(question,chunks,history,memories)
 

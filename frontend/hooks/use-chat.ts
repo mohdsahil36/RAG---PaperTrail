@@ -26,7 +26,17 @@ import { ApiError, streamAskQuestion } from "@/lib/api";
 import type { ChatMessage } from "@/types/chat";
 
 function newId(): string {
-  return crypto.randomUUID();
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+/** Returns a stable user_id from localStorage, creating one on first visit. */
+function getOrCreateUserId(): string {
+  const key = "rag_user_id";
+  const existing = localStorage.getItem(key);
+  if (existing) return existing;
+  const id = newId();
+  localStorage.setItem(key, id);
+  return id;
 }
 
 export function useChat(documentId?: string | null) {
@@ -34,9 +44,18 @@ export function useChat(documentId?: string | null) {
   const [isSending, setIsSending] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
+  // session_id is stable for the lifetime of this hook instance (one document session)
+  const sessionIdRef = useRef<string>(newId());
+  // user_id is stable across sessions via localStorage
+  const userIdRef = useRef<string | null>(null);
 
   // only if the chat UI unmounts — not when the user asks another question
   useEffect(() => () => controllerRef.current?.abort(), []);
+
+  // initialise user_id once on mount (localStorage is not available during SSR)
+  useEffect(() => {
+    userIdRef.current = getOrCreateUserId();
+  }, []);
 
   // --- runtime flow starts here ---
   const send = useCallback(
@@ -47,20 +66,24 @@ export function useChat(documentId?: string | null) {
       const controller = new AbortController();
       controllerRef.current = controller;
 
-      const userId = newId();
       const pendingId = newId();
 
       sendingRef.current = true;
       setIsSending(true);
       setMessages((current) => [
         ...current,
-        { id: userId, role: "user", content: trimmed },
+        { id: newId(), role: "user", content: trimmed },
         { id: pendingId, role: "assistant", content: "", status: "pending" },
       ]);
 
       try {
         await streamAskQuestion(
-          { question: trimmed, document_id: documentId ?? null },
+          {
+            question: trimmed,
+            document_id: documentId ?? null,
+            session_id: sessionIdRef.current,
+            user_id: userIdRef.current,
+          },
           {
             onToken: (text) => {
               flushSync(() => {

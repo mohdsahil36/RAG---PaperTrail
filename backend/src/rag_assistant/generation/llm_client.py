@@ -6,6 +6,9 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
+from rag_assistant.generation.system_prompts import EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT
+
+from rag_assistant.models.conversation import ConversationTurn
 
 ENV_PATH=Path(__file__).resolve().parents[3]/".env" # path to backend/.env , works from any folder we run the code from
 load_dotenv(ENV_PATH) # loads backend/.env into the environment , runs only once when the file is imported
@@ -15,7 +18,7 @@ TEMPERATURE=0.3 # low value so the answers stay close to the passages
 MAX_OUTPUT_TOKENS=500 # max length of the answer , around 2000 characters
 TIMEOUT_MS=15_000 # how long one try waits for Gemini , 15 seconds
 MAX_ATTEMPTS=2 # the SDK counts the first try too , so 1 call + 1 retry , around 30 seconds in the worst case
-FALLBACK_MODEL_NAME=os.getenv("GEMINI_FALLBACK_MODEL","gemini-2.0-flash-lite")
+FALLBACK_MODEL_NAME=os.getenv("GEMINI_FALLBACK_MODEL","gemini-3.5-flash-lite")
 
 # why not use AskResponse from ask_schema.py? LLMResponse is the answer the LLM sends , AskResponse is what the end user will receive from us
 class LLMResponse(BaseModel):
@@ -62,6 +65,66 @@ def _call_with_fallback(fn):
             raise LLMError("Fallback model did not reply (timeout or network)") from e2
     except httpx2.RequestError as e:
         raise LLMError("Primary model did not reply (timeout or network)") from e
+
+class FactsResponse(BaseModel):
+    facts: list[str]
+
+def extract_facts(turns: list[ConversationTurn]) -> list[str]:
+    # format turns into readable text for Gemini
+    lines = []
+    for turn in turns:
+        role = "User" if turn["role"] == "user" else "Assistant"
+        lines.append(f"{role}: {turn['content']}")
+    conversation_text = "\n".join(lines)
+
+    try:
+        response = _call_with_fallback(
+            lambda model_name: _get_client().models.generate_content(
+                model=model_name,
+                contents=conversation_text,
+                config=types.GenerateContentConfig(
+                    system_instruction=EXTRACT_FACTS_PROMPT,
+                    temperature=0.1,  # low temperature — we want consistent factual extraction
+                    max_output_tokens=300,
+                    response_mime_type="application/json",
+                    response_schema=FactsResponse,
+                )
+            )
+        )
+        if not isinstance(response.parsed, FactsResponse):
+            return []
+        return response.parsed.facts
+    except LLMError:
+        return []  # fact extraction is best-effort — never block the main ask path
+
+def rewrite_query_with_history(question: str, history: list[ConversationTurn]) -> str:
+    # rewrite the user's question into a standalone query using prior turns
+    # "Can I do that remotely?" + history → "Can employees work remotely during working hours?"
+    # falls back to original question on any failure — never blocks retrieval
+    lines = []
+    for turn in history:
+        role = "User" if turn["role"] == "user" else "Assistant"
+        lines.append(f"{role}: {turn['content']}")
+    lines.append(f"Follow-up question: {question}")
+    contents = "\n".join(lines)
+    try:
+        response = _call_with_fallback(
+            lambda model_name: _get_client().models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=REWRITE_QUERY_PROMPT,
+                    temperature=0.1,
+                    max_output_tokens=100,
+                )
+            )
+        )
+        rewritten = response.text.strip() if response.text else ""
+        return rewritten if rewritten else question
+    except LLMError:
+        return question  # fall back to original — retrieval still runs
+
+
 
 def generate_answer(system_prompt:str,user_prompt:str)->LLMResponse:
     response = _call_with_fallback(

@@ -1,4 +1,5 @@
 import json
+import pytest
 from unittest import mock
 from fastapi.testclient import TestClient
 from rag_assistant.generation.llm_client import LLMError, LLMResponse
@@ -8,6 +9,12 @@ from rag_assistant.services.search_documents_service import search_documents
 from rag_assistant.storage.vector_store import SearchResult
 
 client = TestClient(app) # calls the app directly (route, validation, controller) , it does not require the server to be started
+
+@pytest.fixture(autouse=True)
+def mock_append_turn():
+    # append_conversation_turn hits SQLite and extract_facts calls Gemini — mock both for all ask_service tests
+    with mock.patch.object(ask_service, "append_conversation_turn", autospec=True):
+        yield
 
 def make_result(heading:str,text:str,page:int)->SearchResult:
     return SearchResult(
@@ -34,8 +41,8 @@ def test_found_answer_returns_cited_source()->None:
 
     assert result.found is True  # the answer was found
     assert len(result.sources)==1 # only the cited passage [1] becomes the source
-    assert result.sources[0].heading=="Resignation" # the source is the first chunk 
-    assert result.sources[0].page_number==32# the source is the first chunk 
+    assert result.sources[0].heading=="Resignation" # the source is the first chunk
+    assert result.sources[0].page_number==32# the source is the first chunk
     fake_search.assert_called_once_with(question="What is the notice period?",k=5,document_id=None) #Search was called once with the right args
     fake_llm.assert_called_once() #Gemini was called once
 
@@ -109,6 +116,26 @@ def test_ask_returns_503_when_llm_fails()->None:
 def _parse_events(gen)->list[dict]:
     # each SSE line is "data: {...}\n\n" — strip prefix and trailing newlines then parse
     return [json.loads(s.removeprefix("data: ").rstrip("\n")) for s in gen]
+
+def test_stream_passes_history_and_memories_to_prompt()->None:
+    # proves history and memories reach build_stream_prompt when session_id and user_id are provided
+    chunks=[make_result("Resignation","Give two weeks notice.",32)]
+    tokens=["Two weeks ","[1]."]
+    fake_history=[{"role":"user","content":"What is the notice period?"}]
+    fake_memories=["User is an HR manager."]
+    with (
+        mock.patch.object(ask_service,"search_documents",autospec=True,return_value=chunks),
+        mock.patch.object(ask_service,"stream_answer",autospec=True,return_value=iter(tokens)),
+        mock.patch.object(ask_service,"get_conversation_history",autospec=True,return_value=fake_history),
+        mock.patch.object(ask_service,"get_user_memories",autospec=True,return_value=fake_memories),
+        mock.patch.object(ask_service,"build_stream_prompt",autospec=True,return_value=("sys","usr")) as fake_build,
+    ):
+        list(ask_service.stream_ask_question_events("Follow up?",5,session_id="s1",user_id="u1"))
+    _, call_kwargs = fake_build.call_args
+    assert fake_build.called
+    args = fake_build.call_args[0]
+    assert args[2] == fake_history  # history passed through
+    assert args[3] == fake_memories  # memories passed through
 
 def test_stream_tokens_and_done_event()->None:
     chunks=[make_result("Resignation","Give two weeks notice.",32)]
