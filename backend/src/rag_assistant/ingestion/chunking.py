@@ -11,9 +11,10 @@ def get_spans_from_pages_directory(pages: list[dict]) -> list[dict]:
 
 
 def is_heading(span: dict) -> bool:
-    # Checks ONE span; the loop over all spans belongs in the chunking function
-    size = span["size"]
-    return size >= 13.0
+    # explicit style key wins (DOCX sets "heading" or "body"); PDF spans fall through to size
+    if "style" in span:
+        return span["style"] == "heading"
+    return span["size"] >= 13.0
 
 
 class DocumentSection(TypedDict):
@@ -21,6 +22,7 @@ class DocumentSection(TypedDict):
     text: str
     page_number: int  # Page where the section starts
     end_page: int  # Page where the section ends
+
 
 def build_sections(pages: list[dict]) -> list[DocumentSection]:
     sections: list[DocumentSection] = []  # All the sections we build

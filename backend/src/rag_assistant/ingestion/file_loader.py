@@ -1,4 +1,5 @@
 from pathlib import Path  # Provides tools to work with file and directory paths
+from rag_assistant.ingestion.docx_loader import load_data_from_docx
 from rag_assistant.ingestion.pdf_loader import load_data_from_pdf
 
 
@@ -15,5 +16,7 @@ def load_file_from_path(file_path: str) -> list[dict]:
 
     if header == b"%PDF-":
         return load_data_from_pdf(str(path))
+    if header[:4] == b"PK\x03\x04":
+        return load_data_from_docx(str(path))
 
     raise ValueError(f"Unsupported file format: {path.name}")

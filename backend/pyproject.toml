@@ -23,6 +23,7 @@ dependencies=[
     "httpx2",
     "python-dotenv",
     "rank-bm25",
+    "python-docx"
 ]
 
 [tool.setuptools.packages.find]
