@@ -84,7 +84,7 @@ flowchart LR
 
 The pipeline runs entirely on local models up to the LLM call. No external embedding or reranking API.
 
-**Offline eval on the development document:** Hit@5 = 8/8 · MRR = 0.73 · median latency ~26 ms
+**Offline retrieval eval (1 document, 8 questions, retrieval only — Gemini excluded):** Hit@5 = 8/8 · MRR = 0.73 · median retrieve latency ~26 ms
 
 ---
 
