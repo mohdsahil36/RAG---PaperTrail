@@ -54,3 +54,4 @@ backend/rules/
 
 # Claude auto-memory and session notes (local only, never committed)
 memory/
+backend/data/pdfs/Healthcare_Interop_Platform_Refactoring_Assessment*
