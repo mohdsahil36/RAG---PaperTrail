@@ -40,7 +40,7 @@ These choices shape every part of the system — worth reading before the diagra
 ```mermaid
 flowchart TD
     subgraph INGEST["Ingest path"]
-        A[PDF Upload] --> B[Parse pages]
+        A[PDF/DOCX Upload] --> B[Parse pages]
         B --> C[Split into sections]
         C --> D[Chunk text]
         D --> E[Embed — MiniLM-L6-v2]
@@ -48,25 +48,35 @@ flowchart TD
     end
 
     subgraph ASK["Ask path"]
-        G[Question] --> H1[Dense retrieval]
-        G --> H2[BM25 sparse retrieval]
+        G[Question] --> G1[Fetch history\n+ long-term memory]
+        G1 --> G2[Rewrite query\nusing history context]
+        G2 --> H1[Dense retrieval]
+        G2 --> H2[BM25 sparse retrieval]
         H1 --> I[RRF Fusion]
         H2 --> I
         I --> J[Score gates]
         J --> K{Score below floor?}
-        K -- yes --> L[Rewrite query\nRe-retrieve]
+        K -- yes --> L[Re-retrieve]
         K -- no --> M[Cross-encoder rerank]
         L --> M
         M --> N{Results found?}
         N -- no --> O[NOT_FOUND — LLM never called]
-        N -- yes --> P[Build prompt]
+        N -- yes --> P[Build prompt\nwith history + memories]
         P --> Q[Gemini]
         Q --> R1[POST /answer\nStructured JSON]
         Q --> R2[POST /answer/stream\nSSE token stream]
-        R1 --> S[Parse and verify citations]
+        R1 --> S[Parse and extract citations]
         R2 --> S
-        S --> T[Grounded answer + sources]
+        S --> T[Save history to SQLite]
+        T --> U[Grounded answer + sources]
     end
+    
+    subgraph STORE["Persistence"]
+        V[(SQLite:\nconversation_history\nuser_memories)]
+    end
+    
+    T -.-> V
+    G1 -.-> V
 ```
 
 ---
@@ -97,9 +107,14 @@ The pipeline runs entirely on local models up to the LLM call. No external embed
 
 ```mermaid
 flowchart TD
-    C[Top-k chunks + question] --> P[Prompt builder\nshared GROUNDING_RULES]
-    P --> J[POST /answer]
-    P --> S[POST /answer/stream]
+    C[Top-k chunks] --> P[Prompt builder]
+    H[Conversation history] --> P
+    M[Long-term memory] --> P
+    Q[Question] --> P
+    
+    P --> GROUNDING["Apply GROUNDING_RULES\nshared ruleset"]
+    GROUNDING --> J[POST /answer]
+    GROUNDING --> S[POST /answer/stream]
 
     J --> JR[Gemini with response schema]
     S --> SR[Gemini generate_content_stream]
@@ -107,12 +122,12 @@ flowchart TD
     JR --> JP[answer · found · citations · sources]
     SR --> SP[token events → done event with sources]
 
-    JP --> V[Parse and verify citations]
+    JP --> V[Range-check citations]
     SP --> V
     V --> A[Verified answer + sources]
 ```
 
-Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. Citations (`[n]`) are parsed from the model's output and range-checked against the retrieved chunk count. Any citation with a number outside the valid range is dropped before the response is returned.
+Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. The prompt builder injects conversation history (last 10 turns) and long-term user facts between RAG context and the question. Citations (`[n]`) are parsed from the model's output and range-checked against the retrieved chunk count. Any citation with a number outside the valid range is dropped before the response is returned.
 
 ---
 
