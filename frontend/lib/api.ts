@@ -5,6 +5,21 @@ import type { AskRequest, AskResponse, AskSource } from "@/types/ask";
 /** Requests go through the Next.js rewrite in `next.config.ts` to the FastAPI backend. */
 const API_PREFIX = "/api";
 
+/** Get JWT token from localStorage; returns null if not logged in. */
+function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("auth_token");
+}
+
+/** Headers for authenticated requests. */
+function getAuthHeaders(): Record<string, string> {
+  const token = getAuthToken();
+  return {
+    "Content-Type": "application/json",
+    ...(token && { Authorization: `Bearer ${token}` }),
+  };
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -47,6 +62,11 @@ export function uploadDocument(
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_PREFIX}/upload-document`);
     xhr.responseType = "text";
+
+    const token = getAuthToken();
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(event.loaded / event.total);
@@ -167,7 +187,7 @@ export async function streamAskQuestion(
   try {
     response = await fetch(`${API_PREFIX}/answer/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders(),
       body: JSON.stringify(body),
       signal: options?.signal,
     });
@@ -225,7 +245,7 @@ export async function askQuestion(
   try {
     response = await fetch(`${API_PREFIX}/answer`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthHeaders(),
       body: JSON.stringify(body),
       signal: options?.signal,
     });

@@ -6,9 +6,37 @@ from rag_assistant.generation.llm_client import extract_facts, summarize_facts
 # SQLite file lives next to Chroma data so all persistence is in one place
 DB_PATH = Path(__file__).resolve().parents[3] / "data" / "conversations.db"
 
+import uuid as uuid_lib
+
 MAX_HISTORY_TURNS = 10
 SUMMARY_BUFFER_SIZE = 5
 MAX_INJECTED_FACTS = 4
+
+def get_or_create_user(email: str) -> str:
+    # Look up user_id by email, or create a new one if not found
+    with sqlite3.connect(DB_PATH) as connection:
+        # Try to find existing user
+        row = connection.execute(
+            "SELECT user_id FROM auth_users WHERE email = ?", (email,)
+        ).fetchone()
+
+        if row:
+            return row[0]
+
+        # Create new user
+        user_id = str(uuid_lib.uuid4())
+        try:
+            connection.execute(
+                "INSERT INTO auth_users (email, user_id) VALUES (?, ?)",
+                (email, user_id)
+            )
+            return user_id
+        except sqlite3.IntegrityError:
+            # Race condition: another request created this user; fetch it
+            row = connection.execute(
+                "SELECT user_id FROM auth_users WHERE email = ?", (email,)
+            ).fetchone()
+            return row[0] if row else user_id
 
 def save_turn_summary(user_id: str, summary: str) -> None:
     # Save one batched summary
@@ -19,10 +47,10 @@ def save_turn_summary(user_id: str, summary: str) -> None:
         )
 
 def get_turn_summaries(user_id: str) -> list[str]:
-    # Fetch all summaries stored for this user
+    # Fetch all summaries stored for this user, newest first
     with sqlite3.connect(DB_PATH) as connection:
         rows = connection.execute(
-            "SELECT summary FROM turn_summaries WHERE user_id = ?", (user_id,)
+            "SELECT summary FROM turn_summaries WHERE user_id = ? ORDER BY id DESC", (user_id,)
         ).fetchall()
     return [row[0] for row in rows]
 
@@ -39,13 +67,20 @@ def get_user_memories(user_id: str) -> list[str]:
     # Fetch all facts stored for this user across all sessions
     with sqlite3.connect(DB_PATH) as connection:
         rows = connection.execute(
-            "SELECT fact FROM user_memories WHERE user_id = ?", (user_id,)
+            "SELECT fact FROM user_memories WHERE user_id = ? ORDER BY id DESC", (user_id,)
         ).fetchall()
     return [row[0] for row in rows]
 
 def init_conversation_db() -> None:
-    # Creates both tables once; safe to call on every startup
+    # Creates all tables once; safe to call on every startup
     with sqlite3.connect(DB_PATH) as connection:
+        # Auth: maps email to persistent user_id
+        connection.execute("""CREATE TABLE IF NOT EXISTS auth_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT UNIQUE NOT NULL,
+            user_id TEXT UNIQUE NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
         # Short-lived: stores raw turns for the current session, trimmed to MAX_HISTORY_TURNS
         connection.execute("""CREATE TABLE IF NOT EXISTS conversation_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,6 +143,9 @@ def append_conversation_turn(session_id: str, user_id: str, role: str, content: 
                     summary=summarize_facts(facts)
                     if summary:
                         save_turn_summary(user_id,summary)
+                    else:
+                        for fact in facts:
+                            save_user_memory(user_id, fact)
                 else: # otherwise keep them singlular for now
                     for fact in facts:
                         save_user_memory(user_id, fact)

@@ -23,7 +23,7 @@ These choices shape every part of the system — worth reading before the diagra
 | **Model fallback** | `_call_with_fallback` wrapper swaps to `FALLBACK_GEMINI_MODEL` on 429 / 404 |
 | **Prompt injection** | `GROUNDING_RULES` explicitly marks passages as untrusted data; injection break-attempt test passes |
 | **Conversation history** | Last 10 turns stored in SQLite per session; injected into the prompt; history-aware query rewrite resolves pronouns before retrieval |
-| **Long-term memory** | Facts extracted from evicted turns via Gemini; stored by `user_id`; injected between RAG context and history on every request |
+| **Long-term memory** | Facts extracted from evicted turns via Gemini; summaries if ≥5 facts (fallback to individual if summary fails); newest-first injection capped at 4 items; best-effort — turns deleted even if extraction fails |
 | **Multi-format ingest** | PDF and DOCX supported; routed by magic bytes in `file_loader.py`; identical chunking pipeline downstream |
 | **Evaluation** | Offline retrieval eval suite: Hit@5, MRR, latency per query; regression suite (7 live Gemini tests) |
 | **Tests** | 97 tests (90 offline + 7 live regression); Gemini and ChromaDB fully mocked in offline suite |
@@ -128,6 +128,18 @@ flowchart TD
 ```
 
 Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. The prompt builder injects conversation history (last 10 turns) and long-term user facts between RAG context and the question. Citations (`[n]`) are parsed from the model's output and range-checked against the retrieved chunk count. Any citation with a number outside the valid range is dropped before the response is returned.
+
+---
+
+## Conversation memory
+
+**Short-term (session history):** Last 10 turns per session stored in SQLite and injected into every prompt. When a session exceeds 10 turns, the oldest turns are evicted — but facts from them are extracted first.
+
+**Long-term (user facts):** When turns are evicted, `extract_facts` reads them and returns up to 5 facts. If 5+ facts are extracted, they are summarized into one coherent sentence via `summarize_facts`; otherwise saved individually. If summarization fails (empty return), individual facts are saved as a fallback. These facts/summaries are stored permanently by `user_id` and injected into every future prompt, newest-first.
+
+**Injection cap:** At most 4 items (facts or summaries) reach the prompt, selected newest-first. When a user's memory table grows, older facts drop out; summaries always rank after facts in recency order.
+
+**Best-effort policy:** If fact extraction fails during turn eviction, turns are deleted anyway — they are not retained. This is intentional: conversation history is bounded to prevent unbounded growth. Extraction failures are wrapped and never block the response.
 
 ---
 

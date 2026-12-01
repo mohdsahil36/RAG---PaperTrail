@@ -23,7 +23,9 @@ dependencies=[
     "httpx2",
     "python-dotenv",
     "rank-bm25",
-    "python-docx"
+    "python-docx",
+    "pyjwt",
+    "email-validator"
 ]
 
 [tool.setuptools.packages.find]
