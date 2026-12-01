@@ -36,3 +36,7 @@ Extract up to 5 short facts about the user that would be useful to know in a fut
 Focus on: the user's role, intent, preferences, what they are working on, or domain context they revealed.
 Return only facts that are general and reusable — not facts about a specific question or answer.
 Return as a JSON list of strings. Each fact is one sentence. If nothing worth remembering was said, return an empty list."""
+
+SUMMARIZE_FACTS_PROMPT = """You are a memory synthesizer.
+Given a list of extracted facts about a user from their conversation, synthesize them into one coherent, reusable fact.
+Return only the synthesized fact as a single sentence. Keep it general and applicable to future conversations."""

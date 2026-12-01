@@ -17,7 +17,7 @@ These choices shape every part of the system — worth reading before the diagra
 | **Retrieval** | Hybrid dense + BM25, fused with Reciprocal Rank Fusion (RRF) |
 | **Candidate quality** | Score gates → gated query rewrite → cross-encoder rerank |
 | **Hallucination control** | Service short-circuits before the LLM call if retrieval returns nothing |
-| **Citations** | Parsed from `[n]` markers, verified against retrieved chunks — not model-reported |
+| **Citations** | Parsed from `[n]` markers, range-checked against retrieved chunk count — not model-reported |
 | **Answer delivery** | Structured JSON (`POST /answer`), token-by-token SSE (`POST /answer/stream`), and tool-calling path (`POST /answer/tools`) |
 | **Tool calling** | Gemini rewrites the search query via a `FunctionDeclaration` on call 1; grounded answer generated on call 2 |
 | **Model fallback** | `_call_with_fallback` wrapper swaps to `FALLBACK_GEMINI_MODEL` on 429 / 404 |
@@ -112,7 +112,7 @@ flowchart TD
     V --> A[Verified answer + sources]
 ```
 
-Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. Citations (`[n]`) are parsed from the model's output and cross-referenced against the retrieved chunk list. Any citation that does not map to a retrieved chunk is dropped before the response is returned.
+Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. Citations (`[n]`) are parsed from the model's output and range-checked against the retrieved chunk count. Any citation with a number outside the valid range is dropped before the response is returned.
 
 ---
 

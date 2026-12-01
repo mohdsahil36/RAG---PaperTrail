@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
-from rag_assistant.generation.system_prompts import EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT
+from rag_assistant.generation.system_prompts import EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT, SUMMARIZE_FACTS_PROMPT
 
 from rag_assistant.models.conversation import ConversationTurn
 
@@ -124,6 +124,32 @@ def rewrite_query_with_history(question: str, history: list[ConversationTurn]) -
     except LLMError:
         return question  # fall back to original — retrieval still runs
 
+
+
+def summarize_facts(facts: list[str]) -> str:
+    # Synthesize multiple extracted facts into one coherent summary
+    # Input: list of facts from extract_facts
+    # Output: one sentence that captures the essence
+    # Falls back to empty string on error — never blocks
+    if not facts:
+        return ""
+    facts_text = "\n".join(f"- {fact}" for fact in facts)
+    try:
+        response = _call_with_fallback(
+            lambda model_name: _get_client().models.generate_content(
+                model=model_name,
+                contents=facts_text,
+                config=types.GenerateContentConfig(
+                    system_instruction=SUMMARIZE_FACTS_PROMPT,
+                    temperature=0.1,
+                    max_output_tokens=100,
+                )
+            )
+        )
+        summary = response.text.strip() if response.text else ""
+        return summary if summary else ""
+    except LLMError:
+        return ""  # best-effort — memory synthesis fails silently
 
 
 def generate_answer(system_prompt:str,user_prompt:str)->LLMResponse:
