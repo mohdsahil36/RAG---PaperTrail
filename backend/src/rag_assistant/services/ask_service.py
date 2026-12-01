@@ -6,7 +6,8 @@ from rag_assistant.generation.system_prompts import NOT_FOUND_ANSWER
 from rag_assistant.schemas.ask_schema import AskResponse,Source
 from rag_assistant.services.search_documents_service import search_documents
 from rag_assistant.storage.vector_store import SearchResult, get_parent_chunk_by_id
-from rag_assistant.services.session_store import get_conversation_history, append_conversation_turn, get_turn_summaries, get_user_memories, MAX_INJECTED_FACTS
+from rag_assistant.services.session_store import get_conversation_history, append_conversation_turn, get_user_memories, MAX_INJECTED_FACTS
+from rag_assistant.generation.llm_client import summarize_turn
 
 # finds [1], [12], ... in answer text; (\d+) is the number we keep
 _CITATION_RE = re.compile(r"\[(\d+)\]")
@@ -45,18 +46,18 @@ def ask_question(question:str,k:int,document_id:str|None=None,session_id:str|Non
         memories = get_user_memories(user_id) if user_id else []
     except Exception:
         memories = []
-    try:
-        summaries= get_turn_summaries(user_id) if user_id else []
-    except Exception:
-        summaries = []
-    complete_context=(memories+summaries)[:MAX_INJECTED_FACTS]
+    history_summary = summarize_turn(history) if history else ""
+    complete_context = []
+    if history_summary:
+        complete_context.append(f"Previous conversation: {history_summary}")
+    complete_context.extend(memories[:MAX_INJECTED_FACTS-len(complete_context)])
     search_query = rewrite_query_with_history(question, history) if history else question
     chunks=search_documents(question=search_query,k=k,document_id=document_id)
 
     if not chunks:
         return _not_found(question)
     chunks=_enrich_with_parent_text(chunks)
-    system_prompt,user_prompt=build_prompt(question,chunks,history,complete_context)
+    system_prompt,user_prompt=build_prompt(question,chunks,[],complete_context)
     llm_response=generate_answer(system_prompt,user_prompt)
     if not llm_response.found: # chunks were found but they do not have the answer
         return _not_found(question)
@@ -88,18 +89,18 @@ def stream_ask_question_events(question:str,k:int,document_id:str|None=None,sess
             memories=get_user_memories(user_id) if user_id else []
         except Exception:
             memories=[]
-        try:
-            summaries=get_turn_summaries(user_id) if user_id else []
-        except Exception:
-            summaries=[]
-        complete_context=(memories+summaries)[:MAX_INJECTED_FACTS] # so that we cap the turns
+        history_summary = summarize_turn(history) if history else ""
+        complete_context = []
+        if history_summary:
+            complete_context.append(f"Previous conversation: {history_summary}")
+        complete_context.extend(memories[:MAX_INJECTED_FACTS-len(complete_context)])
         search_query = rewrite_query_with_history(question, history) if history else question
         chunks=search_documents(question=search_query,k=k,document_id=document_id)
         if not chunks:
             yield f"data: {json.dumps({'type':'done','found':False,'sources':[]})}\n\n"
             return
         chunks=_enrich_with_parent_text(chunks)
-        system_prompt,user_prompt=build_stream_prompt(question,chunks,history,complete_context)
+        system_prompt,user_prompt=build_stream_prompt(question,chunks,[],complete_context)
         full_answer:list[str]=[]
         for token in stream_answer(system_prompt,user_prompt):
             full_answer.append(token)

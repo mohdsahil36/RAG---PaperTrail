@@ -29,13 +29,22 @@ function newId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+function getOrCreateSessionId(): string {
+  if (typeof window === "undefined") return newId(); // SSR safety
+  const existing = localStorage.getItem("session_id");
+  if (existing) return existing;
+  const created = newId();
+  localStorage.setItem("session_id", created);
+  return created;
+}
+
 export function useChat(documentId?: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isSending, setIsSending] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
-  // session_id is stable for the lifetime of this hook instance (one document session)
-  const sessionIdRef = useRef<string>(newId());
+  // session_id persists across page refreshes via localStorage
+  const sessionIdRef = useRef<string>(getOrCreateSessionId());
 
   // only if the chat UI unmounts — not when the user asks another question
   useEffect(() => () => controllerRef.current?.abort(), []);

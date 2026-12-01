@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
-from rag_assistant.generation.system_prompts import EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT, SUMMARIZE_FACTS_PROMPT
+from rag_assistant.generation.system_prompts import EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT, SUMMARIZE_FACTS_PROMPT, SUMMARIZE_TURN_PROMPT
 
 from rag_assistant.models.conversation import ConversationTurn
 
@@ -96,6 +96,36 @@ def extract_facts(turns: list[ConversationTurn]) -> list[str]:
         return response.parsed.facts
     except LLMError:
         return []  # fact extraction is best-effort — never block the main ask path
+
+def summarize_turn(turns: list[ConversationTurn]) -> str:
+    # Directly summarize conversation into one semantic memory fact
+    # Input: conversation turns about one topic
+    # Output: one reusable fact (e.g., "Company has 20 days PTO, can carry over unused days")
+    # Best-effort — never blocks the main ask path
+    if not turns:
+        return ""
+    lines = []
+    for turn in turns:
+        role = "User" if turn["role"] == "user" else "Assistant"
+        lines.append(f"{role}: {turn['content']}")
+    conversation_text = "\n".join(lines)
+
+    try:
+        response = _call_with_fallback(
+            lambda model_name: _get_client().models.generate_content(
+                model=model_name,
+                contents=conversation_text,
+                config=types.GenerateContentConfig(
+                    system_instruction=SUMMARIZE_TURN_PROMPT,
+                    temperature=0.1,
+                    max_output_tokens=100,
+                )
+            )
+        )
+        summary = response.text.strip() if response.text else ""
+        return summary if summary else ""
+    except LLMError:
+        return ""  # best-effort — memory extraction fails silently
 
 def rewrite_query_with_history(question: str, history: list[ConversationTurn]) -> str:
     # rewrite the user's question into a standalone query using prior turns

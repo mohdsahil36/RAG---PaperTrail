@@ -118,24 +118,27 @@ def _parse_events(gen)->list[dict]:
     return [json.loads(s.removeprefix("data: ").rstrip("\n")) for s in gen]
 
 def test_stream_passes_history_and_memories_to_prompt()->None:
-    # proves history and memories reach build_stream_prompt when session_id and user_id are provided
+    # proves history is summarized and injected into memories; both reach build_stream_prompt
     chunks=[make_result("Resignation","Give two weeks notice.",32)]
     tokens=["Two weeks ","[1]."]
     fake_history=[{"role":"user","content":"What is the notice period?"}]
     fake_memories=["User is an HR manager."]
+    history_summary="Asking about notice period requirements."
     with (
         mock.patch.object(ask_service,"search_documents",autospec=True,return_value=chunks),
         mock.patch.object(ask_service,"stream_answer",autospec=True,return_value=iter(tokens)),
         mock.patch.object(ask_service,"get_conversation_history",autospec=True,return_value=fake_history),
         mock.patch.object(ask_service,"get_user_memories",autospec=True,return_value=fake_memories),
+        mock.patch.object(ask_service,"summarize_turn",autospec=True,return_value=history_summary),
         mock.patch.object(ask_service,"build_stream_prompt",autospec=True,return_value=("sys","usr")) as fake_build,
     ):
         list(ask_service.stream_ask_question_events("Follow up?",5,session_id="s1",user_id="u1"))
     _, call_kwargs = fake_build.call_args
     assert fake_build.called
     args = fake_build.call_args[0]
-    assert args[2] == fake_history  # history passed through
-    assert args[3] == fake_memories  # memories passed through
+    assert args[2] == []  # history passed as empty list (summarized instead)
+    assert f"Previous conversation: {history_summary}" in args[3]  # history summary in complete_context
+    assert fake_memories[0] in args[3]  # memories also in complete_context
 
 def test_stream_tokens_and_done_event()->None:
     chunks=[make_result("Resignation","Give two weeks notice.",32)]

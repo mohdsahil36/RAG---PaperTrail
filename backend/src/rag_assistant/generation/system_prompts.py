@@ -40,3 +40,8 @@ Return as a JSON list of strings. Each fact is one sentence. If nothing worth re
 SUMMARIZE_FACTS_PROMPT = """You are a memory synthesizer.
 Given a list of extracted facts about a user from their conversation, synthesize them into one coherent, reusable fact.
 Return only the synthesized fact as a single sentence. Keep it general and applicable to future conversations."""
+
+SUMMARIZE_TURN_PROMPT = """Read the following conversation and distill it into one semantic fact worth remembering.
+Focus on what the user learned, decided, or what is true about the topic.
+Return only one short sentence that is general and reusable in future conversations.
+Do not describe the question or what happened — just the fact."""
