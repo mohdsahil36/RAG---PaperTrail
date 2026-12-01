@@ -5,9 +5,17 @@ const BACKEND = (process.env.API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\
 // a Route Handler returns response.body directly, so tokens reach the browser live.
 export async function POST(request: Request) {
   const payload = await request.json();
+
+  const headers = new Headers();
+  headers.set("Content-Type", "application/json");
+  const authHeader = request.headers.get("Authorization");
+  if (authHeader) {
+    headers.set("Authorization", authHeader);
+  }
+
   const upstream = await fetch(`${BACKEND}/answer/stream`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
 
