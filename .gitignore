@@ -43,6 +43,10 @@ backend/data/pdfs/*.pdf
 # Other data folder noise
 backend/data/sample.txt
 backend/data/.DS_Store
+backend/data/conversations.db
+
+# Study plan and work docs (local only)
+*AI_Engineer_Work_and_Study_Plan*
 
 # Claude / Cursor / VSCode tooling (local agent config, not project source)
 CLAUDE.md
