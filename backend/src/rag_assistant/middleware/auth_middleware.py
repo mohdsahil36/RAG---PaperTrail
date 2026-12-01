@@ -4,7 +4,7 @@ from rag_assistant.auth.jwt_handler import verify_token
 
 async def extract_user_from_token(request: Request, call_next):
     # Routes that don't require auth
-    public_routes = ["/docs", "/openapi.json", "/auth/login", "/health", "/search-documents"]
+    public_routes = ["/docs", "/openapi.json", "/auth/login", "/auth/register", "/health", "/search-documents"]
 
     # In test mode, allow all routes without auth
     if os.getenv("TESTING") == "1":

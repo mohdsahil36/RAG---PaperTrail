@@ -12,31 +12,29 @@ MAX_HISTORY_TURNS = 10
 SUMMARY_BUFFER_SIZE = 5
 MAX_INJECTED_FACTS = 4
 
-def get_or_create_user(email: str) -> str:
-    # Look up user_id by email, or create a new one if not found
+def get_user_by_email(email: str) -> tuple[str, str] | None:
+    # Look up user_id and password_hash by email
+    # Returns (user_id, password_hash) or None if not found
     with sqlite3.connect(DB_PATH) as connection:
-        # Try to find existing user
         row = connection.execute(
-            "SELECT user_id FROM auth_users WHERE email = ?", (email,)
+            "SELECT user_id, password_hash FROM auth_users WHERE email = ?", (email,)
         ).fetchone()
+        return (row[0], row[1]) if row else None
 
-        if row:
-            return row[0]
-
-        # Create new user
-        user_id = str(uuid_lib.uuid4())
+def create_user(email: str, password_hash: str) -> str:
+    # Create a new user, return user_id
+    user_id = str(uuid_lib.uuid4())
+    with sqlite3.connect(DB_PATH) as connection:
         try:
             connection.execute(
-                "INSERT INTO auth_users (email, user_id) VALUES (?, ?)",
-                (email, user_id)
+                "INSERT INTO auth_users (email, user_id, password_hash) VALUES (?, ?, ?)",
+                (email, user_id, password_hash)
             )
             return user_id
         except sqlite3.IntegrityError:
             # Race condition: another request created this user; fetch it
-            row = connection.execute(
-                "SELECT user_id FROM auth_users WHERE email = ?", (email,)
-            ).fetchone()
-            return row[0] if row else user_id
+            result = get_user_by_email(email)
+            return result[0] if result else user_id
 
 def save_turn_summary(user_id: str, summary: str) -> None:
     # Save one batched summary
@@ -74,13 +72,20 @@ def get_user_memories(user_id: str) -> list[str]:
 def init_conversation_db() -> None:
     # Creates all tables once; safe to call on every startup
     with sqlite3.connect(DB_PATH) as connection:
-        # Auth: maps email to persistent user_id
+        # Auth: maps email to persistent user_id with password hash
         connection.execute("""CREATE TABLE IF NOT EXISTS auth_users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email TEXT UNIQUE NOT NULL,
             user_id TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""")
+
+        # Migration: add password_hash column if it doesn't exist (for existing tables)
+        try:
+            connection.execute("ALTER TABLE auth_users ADD COLUMN password_hash TEXT")
+        except sqlite3.OperationalError:
+            pass  # Column already exists, ignore error
         # Short-lived: stores raw turns for the current session, trimmed to MAX_HISTORY_TURNS
         connection.execute("""CREATE TABLE IF NOT EXISTS conversation_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

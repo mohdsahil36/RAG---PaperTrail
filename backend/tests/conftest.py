@@ -7,6 +7,7 @@ from rag_assistant.storage import vector_store
 @pytest.fixture(scope="session", autouse=True)
 def set_testing_mode():
     os.environ["TESTING"] = "1"
+    os.environ["JWT_SECRET"] = "test-secret-key-for-testing-only"
 
 @pytest.fixture # pytest runs this before every test that lists temp_vector_store as a parameter
 def temp_vector_store(tmp_path:Path,monkeypatch:pytest.MonkeyPatch)->Iterator[Path]: # tmp_path = new empty folder per test , monkeypatch = temporary changes undone after the test

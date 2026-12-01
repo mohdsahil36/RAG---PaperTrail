@@ -49,7 +49,7 @@ def ask_question(question:str,k:int,document_id:str|None=None,session_id:str|Non
         summaries= get_turn_summaries(user_id) if user_id else []
     except Exception:
         summaries = []
-    complete_context=(memories+summaries)[-MAX_INJECTED_FACTS:]
+    complete_context=(memories+summaries)[:MAX_INJECTED_FACTS]
     search_query = rewrite_query_with_history(question, history) if history else question
     chunks=search_documents(question=search_query,k=k,document_id=document_id)
 
@@ -92,7 +92,7 @@ def stream_ask_question_events(question:str,k:int,document_id:str|None=None,sess
             summaries=get_turn_summaries(user_id) if user_id else []
         except Exception:
             summaries=[]
-        complete_context=(memories+summaries)[-MAX_INJECTED_FACTS:] # so that we cap the turns
+        complete_context=(memories+summaries)[:MAX_INJECTED_FACTS] # so that we cap the turns
         search_query = rewrite_query_with_history(question, history) if history else question
         chunks=search_documents(question=search_query,k=k,document_id=document_id)
         if not chunks:

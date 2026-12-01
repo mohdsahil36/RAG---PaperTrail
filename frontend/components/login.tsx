@@ -8,7 +8,10 @@ interface LoginProps {
 }
 
 export function Login({ onLoginSuccess }: LoginProps) {
+  const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();
@@ -18,16 +21,35 @@ export function Login({ onLoginSuccess }: LoginProps) {
     setError("");
     setLoading(true);
 
+    // Validate
+    if (mode === "register" && password !== confirmPassword) {
+      setError("Passwords do not match");
+      setLoading(false);
+      return;
+    }
+
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters");
+      setLoading(false);
+      return;
+    }
+
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
+      const endpoint =
+        mode === "login" ? "/auth/login" : "/auth/register";
+
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}${endpoint}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        }
+      );
 
       if (!response.ok) {
         const data = await response.json();
-        throw new Error(data.detail || "Login failed");
+        throw new Error(data.detail || `${mode} failed`);
       }
 
       const data = await response.json();
@@ -38,7 +60,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
       onLoginSuccess(data.token, data.user_id);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(err instanceof Error ? err.message : `${mode} failed`);
     } finally {
       setLoading(false);
     }
@@ -52,8 +74,14 @@ export function Login({ onLoginSuccess }: LoginProps) {
           <h1 className="text-2xl font-bold text-ink">Papertrail</h1>
         </div>
 
-        <h2 className="mb-2 text-lg font-semibold text-ink">Welcome back</h2>
-        <p className="mb-6 text-sm text-ink-subtle">Sign in to access your documents and conversations</p>
+        <h2 className="mb-2 text-lg font-semibold text-ink">
+          {mode === "login" ? "Welcome back" : "Create account"}
+        </h2>
+        <p className="mb-6 text-sm text-ink-subtle">
+          {mode === "login"
+            ? "Sign in to access your documents and conversations"
+            : "Sign up to get started"}
+        </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -71,6 +99,38 @@ export function Login({ onLoginSuccess }: LoginProps) {
             />
           </div>
 
+          <div>
+            <label htmlFor="password" className="block text-sm font-medium text-ink">
+              Password
+            </label>
+            <input
+              id="password"
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              className="mt-1 w-full rounded border border-line bg-bg px-3 py-2 text-sm text-ink placeholder-ink-subtle focus:border-accent focus:outline-none"
+            />
+          </div>
+
+          {mode === "register" && (
+            <div>
+              <label htmlFor="confirm-password" className="block text-sm font-medium text-ink">
+                Confirm password
+              </label>
+              <input
+                id="confirm-password"
+                type="password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Confirm password"
+                className="mt-1 w-full rounded border border-line bg-bg px-3 py-2 text-sm text-ink placeholder-ink-subtle focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
+
           {error && <div className="rounded bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
           <button
@@ -78,13 +138,30 @@ export function Login({ onLoginSuccess }: LoginProps) {
             disabled={loading}
             className="w-full rounded bg-accent px-4 py-2 font-medium text-white hover:bg-accent/90 disabled:opacity-50"
           >
-            {loading ? "Signing in..." : "Sign in"}
+            {loading
+              ? mode === "login"
+                ? "Signing in..."
+                : "Creating account..."
+              : mode === "login"
+              ? "Sign in"
+              : "Create account"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-xs text-ink-subtle">
-          No account needed. Enter any email to get started.
-        </p>
+        <div className="mt-6 border-t border-line pt-4">
+          <button
+            type="button"
+            onClick={() => {
+              setMode(mode === "login" ? "register" : "login");
+              setError("");
+            }}
+            className="w-full text-center text-sm text-ink-subtle hover:text-ink"
+          >
+            {mode === "login"
+              ? "Don't have an account? Sign up"
+              : "Already have an account? Sign in"}
+          </button>
+        </div>
       </div>
     </div>
   );

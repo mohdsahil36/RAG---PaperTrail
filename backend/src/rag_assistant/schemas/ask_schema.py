@@ -5,7 +5,6 @@ class AskRequest(BaseModel):
     k:int=Field(default=5,le=20,ge=1)
     document_id:str | None=None
     session_id:str | None=None
-    user_id:str | None=None
 
 class Source(BaseModel):
     heading:str

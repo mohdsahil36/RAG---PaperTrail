@@ -25,7 +25,8 @@ dependencies=[
     "rank-bm25",
     "python-docx",
     "pyjwt",
-    "email-validator"
+    "email-validator",
+    "bcrypt"
 ]
 
 [tool.setuptools.packages.find]
