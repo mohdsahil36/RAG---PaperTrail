@@ -18,6 +18,7 @@ These choices shape every part of the system — worth reading before the diagra
 | **Candidate quality** | Score gates → gated query rewrite → cross-encoder rerank |
 | **Hallucination control** | Service short-circuits before the LLM call if retrieval returns nothing |
 | **Citations** | Parsed from `[n]` markers, range-checked against retrieved chunk count — not model-reported |
+| **Citation validation** | JSON path: validated before response. Stream path: tokens sent live; citations validated on `done` event |
 | **Answer delivery** | Structured JSON (`POST /answer`), token-by-token SSE (`POST /answer/stream`), and tool-calling path (`POST /answer/tools`) |
 | **Tool calling** | Gemini rewrites the search query via a `FunctionDeclaration` on call 1; grounded answer generated on call 2 |
 | **Model fallback** | `_call_with_fallback` wrapper swaps to `FALLBACK_GEMINI_MODEL` on 429 / 404 |
