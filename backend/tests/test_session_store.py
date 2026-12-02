@@ -28,12 +28,15 @@ def test_append_and_retrieve_turn() -> None:
 
 
 def test_trim_at_cap() -> None:
-    for i in range(11):
+    # With batched eviction: evicts when (turn_count - MAX_HISTORY_TURNS) >= SUMMARY_BUFFER_SIZE
+    # MAX_HISTORY_TURNS = 10, SUMMARY_BUFFER_SIZE = 10
+    # So eviction triggers at turn 20 (20 - 10 = 10 >= 10)
+    for i in range(20):
         store.append_conversation_turn("session-2", "user-1", "user", f"message {i}")
     history = store.get_conversation_history("session-2")
     assert len(history) == 10
-    # oldest turn (message 0) should be gone
-    assert history[0]["content"] == "message 1"
+    # oldest remaining turn (message 10) should be first
+    assert history[0]["content"] == "message 10"
 
 
 def test_persistence_across_calls() -> None:

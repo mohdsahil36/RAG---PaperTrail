@@ -17,9 +17,11 @@ DB_PATH = Path(__file__).resolve().parents[3] / "data" / "conversations.db"
 
 import uuid as uuid_lib
 
-MAX_HISTORY_TURNS = 10
-SUMMARY_BUFFER_SIZE = 5
-MAX_INJECTED_FACTS = 4
+# Conversation history limits and batching
+MAX_HISTORY_TURNS = 10  # Keep last 10 turns (5 Q-A pairs) in conversation_history
+SUMMARY_BUFFER_PAIRS = 5  # Number of Q-A pairs to accumulate before batched eviction
+SUMMARY_BUFFER_SIZE = SUMMARY_BUFFER_PAIRS * 2  # = 10 turns (5 pairs × 2 turns/pair)
+MAX_INJECTED_FACTS = 4  # Max memories to inject into each prompt
 
 def get_user_by_email(email: str) -> tuple[str, str] | None:
     # Look up user_id and password_hash by email
@@ -93,8 +95,12 @@ def append_conversation_turn(session_id: str, user_id: str, role: str, content: 
         # How many turns does this session have after the insert?
         turn_count = connection.execute(COUNT_CONVERSATION_TURNS, (session_id,)).fetchone()[0]
 
-        if turn_count > MAX_HISTORY_TURNS:
+        # Batched eviction: only evict when we have accumulated enough turns to summarize
+        # Condition: turn_count exceeds max AND we have at least SUMMARY_BUFFER_SIZE (10) turns to evict
+        # This ensures we summarize in batches of 5 Q-A pairs, not incrementally per turn
+        if turn_count > MAX_HISTORY_TURNS and (turn_count - MAX_HISTORY_TURNS) >= SUMMARY_BUFFER_SIZE:
             # Fetch the oldest turns that are about to be deleted
+            # Deletes exactly (turn_count - MAX_HISTORY_TURNS) turns to bring history back to MAX
             # ORDER BY id ASC = oldest first; LIMIT = how many exceed the cap
             rows_to_delete = connection.execute(
                 GET_OLDEST_TURNS_FOR_EVICTION,
