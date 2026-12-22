@@ -376,11 +376,14 @@ def answer_with_tool_result_and_context(question: str, model_content: types.Cont
     return text
 
 
-# agent decision message and reply checks version: v1
-def choose_next_action(user_query: str, last_results: list[SearchResult], tried_queries: list[str]) -> dict:
-    # ask Gemini for the next action: call a tool, or answer from the passages
-    # tool:   {"kind": "tool", "name": "search_documents", "args": {"query": "annual leave"}}
-    # answer: {"kind": "answer", "text": "Employees get 20 days [1]"}
+# agent decision message version: v2
+def choose_next_action(
+    user_query: str,
+    last_results: list[SearchResult],
+    tried_queries: list[str],
+    repeated_query: str = "",
+) -> dict:
+    # return a tool request or a text answer, e.g. {"kind": "answer", "text": "Employees get 20 days [1]"}
     passages = "\n\n".join(
         f"[{i}] {chunk['heading']}\n{chunk['text']}"
         for i, chunk in enumerate(last_results, start=1)
@@ -390,6 +393,12 @@ def choose_next_action(user_query: str, last_results: list[SearchResult], tried_
         f"Queries already tried: {', '.join(tried_queries) or 'none'}\n"
         f"Passages from the latest search:\n{passages or 'none'}"
     )
+    # tell Gemini that its last query was repeated, so it can choose another
+    if repeated_query:
+        contents += (
+            f"\nThe previous request repeated a query already tried: {repeated_query}."
+            " Choose a different query or answer from the passages."
+        )
     response = _call_with_fallback(
         lambda model_name: _get_client().models.generate_content(
             model=model_name,
@@ -412,7 +421,7 @@ def choose_next_action(user_query: str, last_results: list[SearchResult], tried_
         raise LLMError("Gemini returned no next action")
 
     # Look for a tool request in the reply
-    for part in parts: # parts contain the next action of the tool call
+    for part in parts: # look for a tool request
         if part.function_call is None:
             continue
 

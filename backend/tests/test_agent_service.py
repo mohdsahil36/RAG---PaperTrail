@@ -1,5 +1,6 @@
 from unittest import mock
 
+from rag_assistant.generation import llm_client
 from rag_assistant.generation.llm_client import LLMError, LLMResponse
 from rag_assistant.generation.system_prompts import NOT_FOUND_ANSWER
 from rag_assistant.services import agent_service
@@ -41,7 +42,7 @@ def run_with(actions: list, search: mock.Mock):
 # Agent loop: search on the first step, then return a cited answer on the next step
 def test_search_then_cited_answer_returns_source() -> None:
     chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
-    search = mock.Mock(return_value=chunks) # we mock a search function that returns chunks which we have defined in the above line
+    search = mock.Mock(return_value=chunks)  # fake search returns the chunks above
     
 
     result = run_with(
@@ -69,7 +70,7 @@ def test_answer_before_any_search_is_not_found() -> None:
     search.assert_not_called()
 
 
-# Test tool failures: Gemini asks for a tool that is not in TOOLS
+# an unknown tool returns not found
 def test_unknown_tool_is_not_found() -> None:
     search = mock.Mock(return_value=[])
 
@@ -80,22 +81,95 @@ def test_unknown_tool_is_not_found() -> None:
     search.assert_not_called()
 
 
-# Add termination conditions: a repeated query stops the run
-def test_repeated_query_stops_the_run() -> None:
+# a repeated query lets Gemini try a different query
+def test_repeated_query_lets_gemini_try_a_different_query() -> None:
+    chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
+    search = mock.Mock(return_value=chunks)
+    decisions = [
+        tool_call("annual leave entitlement"),
+        tool_call("annual leave entitlement"),  # repeated on step 2
+        tool_call("leave carry over"),  # different query on step 3
+    ]
+    final_answer = LLMResponse(found=True, answer="Employees get 20 days [1].", citations=[1])
+
+    with mock.patch.object(agent_service, "choose_next_action", side_effect=decisions) as decide, \
+            mock.patch.dict(agent_service.TOOLS, {"search_documents": search}), \
+            mock.patch.object(agent_service, "generate_answer", return_value=final_answer):
+        result = agent_service.run_agent("How many leaves can I take?", 5, "handbook.pdf")
+
+    assert decide.call_count == 3
+    # the decision after the repeat receives the repeated query
+    assert decide.call_args_list[2].args[3] == "annual leave entitlement"
+    # the new query on step 3 is searched
+    assert [call.args[0] for call in search.call_args_list] == ["annual leave entitlement", "leave carry over"]
+    assert result.found is True
+    assert result.answer == "Employees get 20 days [1]."
+
+
+# after a repeated query, Gemini can answer from stored passages
+def test_repeated_query_then_cited_answer_returns_source() -> None:
     chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
     search = mock.Mock(return_value=chunks)
 
     result = run_with(
-        [tool_call("annual leave entitlement"), tool_call("annual leave entitlement")],
+        [
+            tool_call("annual leave entitlement"),
+            tool_call("annual leave entitlement"),
+            answer("Employees get 20 days [1]."),
+        ],
         search,
     )
 
-    assert result.found is False
-    assert result.sources == []
+    assert result.found is True
+    assert result.answer == "Employees get 20 days [1]."
+    assert result.sources[0].heading == "Leave"
     search.assert_called_once()  # the repeated query is not searched again
 
 
-# Test tool failures: the search tool raises an error
+# the decision message names the repeated query
+def test_decision_message_names_the_repeated_query() -> None:
+    reply = mock.Mock()
+    reply.candidates = [mock.Mock(content=mock.Mock(parts=[mock.Mock(function_call=None, text="Employees get 20 days [1].")]))]
+    client = mock.Mock()
+    client.models.generate_content.return_value = reply
+
+    with mock.patch.object(llm_client, "_get_client", return_value=client):
+        action = llm_client.choose_next_action(
+            "How many leaves can I take?",
+            [make_result("Leave", "Employees get 20 days of annual leave.", 12)],
+            ["annual leave entitlement"],
+            "annual leave entitlement",
+        )
+
+    message = client.models.generate_content.call_args.kwargs["contents"]
+    assert "The previous request repeated a query already tried: annual leave entitlement." in message
+    assert action == {"kind": "answer", "text": "Employees get 20 days [1]."}
+
+
+# a repeated query on the last step answers from stored passages
+def test_repeated_query_on_last_step_answers_from_stored_passages() -> None:
+    chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
+    search = mock.Mock(return_value=chunks)
+    final_answer = LLMResponse(found=True, answer="Employees get 20 days [1].", citations=[1])
+
+    with mock.patch.object(agent_service, "generate_answer", return_value=final_answer) as fake_answer:
+        result = run_with(
+            [
+                tool_call("annual leave entitlement"),
+                tool_call("annual leave entitlement"),
+                tool_call("annual leave entitlement"),
+            ],
+            search,
+        )
+
+    assert result.found is True
+    assert result.answer == "Employees get 20 days [1]."
+    assert result.sources[0].page_number == 12
+    search.assert_called_once()
+    fake_answer.assert_called_once()
+
+
+# a search error returns not found
 def test_tool_failure_is_not_found() -> None:
     search = mock.Mock(side_effect=RuntimeError("search failed"))
 
@@ -119,7 +193,7 @@ def test_citation_outside_passages_is_not_found() -> None:
     assert result.sources == []
 
 
-# Test tool failures: the decision call to Gemini fails
+# a failed decision call returns not found
 def test_decision_error_is_not_found() -> None:
     search = mock.Mock(return_value=[])
 
@@ -130,7 +204,7 @@ def test_decision_error_is_not_found() -> None:
     search.assert_not_called()
 
 
-# Add termination conditions: at the step cap, answer from stored passages when they are relevant
+# at the step limit, answer from stored passages when they answer the question
 def test_step_cap_answers_from_stored_passages() -> None:
     chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
     search = mock.Mock(return_value=chunks)
@@ -150,7 +224,7 @@ def test_step_cap_answers_from_stored_passages() -> None:
     fake_answer.assert_called_once()
 
 
-# Add termination conditions: at the step cap, return not found when the passages do not answer
+# at the step limit, return not found when the passages do not answer
 def test_step_cap_not_found_when_passages_do_not_answer() -> None:
     chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
     search = mock.Mock(return_value=chunks)
@@ -167,7 +241,7 @@ def test_step_cap_not_found_when_passages_do_not_answer() -> None:
     assert result.sources == []
 
 
-# Add termination conditions: at the step cap, skip the final answer when no passages are stored
+# at the step limit, skip the final answer when no passages are stored
 def test_step_cap_with_no_passages_skips_final_answer() -> None:
     search = mock.Mock(return_value=[])
 

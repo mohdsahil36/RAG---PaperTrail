@@ -26,7 +26,6 @@ def _enrich_with_parent_text(chunks: list[SearchResult]) -> list[SearchResult]:
 def _not_found(question:str)->AskResponse:
     return AskResponse(question=question, answer=NOT_FOUND_ANSWER, found=False, sources=[])
 
-# citation range check version: v1
 def _citations_from_answer(answer:str,chunk_count:int)->list[int]:
     # stream has no citations list — read [n] from the plain-text answer
     # chunk_count = how many passages we sent (len(chunks)), not len(answer)
