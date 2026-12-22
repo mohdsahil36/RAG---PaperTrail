@@ -21,13 +21,14 @@ These choices shape every part of the system — worth reading before the diagra
 | **Citation validation** | JSON path: validated before response. Stream path: tokens sent live; citations validated on `done` event |
 | **Answer delivery** | Structured JSON (`POST /answer`), token-by-token SSE (`POST /answer/stream`), and tool-calling path (`POST /answer/tools`) |
 | **Tool calling** | Gemini rewrites the search query via a `FunctionDeclaration` on call 1; grounded answer generated on call 2 |
-| **Model fallback** | `_call_with_fallback` wrapper swaps to `FALLBACK_GEMINI_MODEL` on 429 / 404 |
+| **Agent loop** | `run_agent` keeps state across steps and asks Gemini to request `search_documents` or return a cited answer. A repeated query skips the search and lets Gemini choose again while steps remain. At most 3 steps. No HTTP route calls this loop yet |
+| **Model fallback** | `_call_with_fallback` wrapper swaps to `GEMINI_FALLBACK_MODEL` on 429 / 404 |
 | **Prompt injection** | `GROUNDING_RULES` explicitly marks passages as untrusted data; injection break-attempt test passes |
 | **Conversation history** | Last 10 turns stored in SQLite per session; injected into the prompt; history-aware query rewrite resolves pronouns before retrieval |
-| **Long-term memory** | Facts extracted from evicted turns via Gemini; summaries if ≥5 facts (fallback to individual if summary fails); newest-first injection capped at 4 items; best-effort — turns deleted even if extraction fails |
+| **Long-term memory** | Evicted turns are summarized by `summarize_turn`; if the summary is empty, `extract_facts` saves individual facts; newest-first injection capped at 4 items; best-effort — turns deleted even if memory saving fails |
 | **Multi-format ingest** | PDF and DOCX supported; routed by magic bytes in `file_loader.py`; identical chunking pipeline downstream |
 | **Evaluation** | Offline retrieval eval suite: Hit@5, MRR, latency per query; regression suite (7 live Gemini tests) |
-| **Tests** | 97 tests (90 offline + 7 live regression); Gemini and ChromaDB fully mocked in offline suite |
+| **Tests** | 122 tests collected (115 offline + 7 live regression); Gemini and ChromaDB mocked in the offline agent and ask tests |
 
 **Dense retrieval** uses sentence-transformer embeddings (MiniLM-L6-v2) stored in ChromaDB.  
 **BM25** is a classic keyword-based ranking function that complements dense search on exact or rare terms.  
@@ -128,15 +129,15 @@ flowchart TD
     V --> A[Verified answer + sources]
 ```
 
-Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. The prompt builder injects conversation history (last 10 turns) and long-term user facts between RAG context and the question. Citations (`[n]`) are parsed from the model's output and range-checked against the retrieved chunk count. Any citation with a number outside the valid range is dropped before the response is returned.
+Both endpoints share one grounding ruleset and one user-prompt template — only the system prompt differs. The prompt builder injects a summary of the conversation history and long-term user facts between RAG context and the question. Citations (`[n]`) are parsed from the model's output and range-checked against the retrieved chunk count. Any citation with a number outside the valid range is dropped before the response is returned.
 
 ---
 
 ## Conversation memory
 
-**Short-term (session history):** Last 10 turns per session stored in SQLite and injected into every prompt. When a session exceeds 10 turns, the oldest turns are evicted — but facts from them are extracted first.
+**Short-term (session history):** Conversation turns are stored in SQLite per session. The stored history keeps the last 10 turns. Older turns are evicted in batches of 10, after a summary of those turns is saved.
 
-**Long-term (user facts):** When turns are evicted, `extract_facts` reads them and returns up to 5 facts. If 5+ facts are extracted, they are summarized into one coherent sentence via `summarize_facts`; otherwise saved individually. If summarization fails (empty return), individual facts are saved as a fallback. These facts/summaries are stored permanently by `user_id` and injected into every future prompt, newest-first.
+**Long-term (user facts):** When turns are evicted, `summarize_turn` summarizes them into one fact. If that summary is empty, `extract_facts` saves individual facts instead. These memories are stored by `user_id` and injected into later prompts, newest-first. The current conversation is also summarized by `summarize_turn` before it is added to the prompt.
 
 **Injection cap:** At most 4 items (facts or summaries) reach the prompt, selected newest-first. When a user's memory table grows, older facts drop out; summaries always rank after facts in recency order.
 
@@ -153,7 +154,7 @@ Both endpoints share one grounding ruleset and one user-prompt template — only
 | Vector store | ChromaDB (persistent, on-disk) |
 | Sparse retrieval | BM25 (`rank-bm25`) |
 | Reranking | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| LLM | Google Gemini (`google-generativeai`) |
+| LLM | Google Gemini (`google-genai`) |
 | Frontend | Next.js 14 — App Router, Route Handlers, `flushSync` for streaming |
 | Tests | pytest + unittest.mock |
 
@@ -169,15 +170,16 @@ backend/
     services/
       retrieval/    bm25.py · rrf.py · query_rewrite.py · rerank.py
       ask_service   orchestration: history → rewrite → search → prompt → LLM → citation parse
+      agent_service run_agent: agent loop, tool calls, repeated-query handling, citation checks
       session_store SQLite conversation_history + user_memories tables
-    generation/     llm_client.py (JSON + stream + rewrite) · prompt_builder.py
+    generation/     llm_client.py (JSON + stream + rewrite + agent decision) · prompt_builder.py · system_prompts.py
+    models/         agent_state.py (AgentState, MAX_STEPS) · conversation.py
     controller/     HTTP error mapping (LLMError → 503, else 500)
     routes/         FastAPI route definitions
     schemas/        Pydantic models
     data/           conversations.db (SQLite) · chroma/ (vector store)
-  tests/            97 tests (90 offline · 7 live regression)
+  tests/            122 tests collected (115 offline · 7 live regression)
 frontend/           Next.js chat UI
-docs/               Architecture decisions, pipeline walkthrough, roadmap
 ```
 
 ---
@@ -185,7 +187,6 @@ docs/               Architecture decisions, pipeline walkthrough, roadmap
 ## Roadmap
 
 **Memory**
-- Context summarisation — summarise older turns instead of raw eviction
 - Retrieval-based memory — embed and retrieve relevant past facts rather than injecting all of them
 
 **Ingest**
@@ -193,8 +194,18 @@ docs/               Architecture decisions, pipeline walkthrough, roadmap
 - OCR for scanned PDFs (later)
 
 **Agent layer**
-- Tool-use agent over retrieval and answer primitives
-- Multi-step reasoning across retrieved passages
+
+The first agent loop is implemented in `run_agent` in `backend/src/rag_assistant/services/agent_service.py`. It keeps an `AgentState` with the question, step count, tried queries, latest passages, and a repeated query. On each step, `choose_next_action` asks Gemini to request the `search_documents` tool or to answer from the passages. The answer is returned only when it cites a stored passage.
+
+If Gemini requests a query that was already tried, the loop skips that search. While steps remain, Gemini is asked again, and the next decision message names the repeated query. The loop allows at most `MAX_STEPS = 3` steps. When the limit is reached and passages are stored, `generate_answer` writes a final answer from those passages, and the citations are checked.
+
+Still open for this loop:
+
+- Each new search replaces `last_results`, so passages from an earlier search are not kept.
+- No HTTP route calls `run_agent`.
+- The agent has one tool, `search_documents`.
+
+After the first agent is finished, evaluation with RAGAS is planned before the next agent-framework step. RAGAS is not installed.
 
 ---
 
@@ -255,4 +266,4 @@ Swagger UI: `http://127.0.0.1:8000/docs`
 cd backend && pytest
 ```
 
-90 tests offline (97 collected; 7 regression deselected by default). Run the live suite with `pytest -m regression`. Gemini and ChromaDB are mocked throughout the offline suite. Coverage spans the ingestion pipeline, retrieval stages, hybrid fusion, reranking, the JSON and streaming ask paths, tool calling path, citation parsing, model fallback, prompt injection, conversation history, long-term memory, DOCX ingest, and error handling.
+115 tests pass offline (122 collected; 7 regression tests deselected by default). Run the live suite with `pytest -m regression`. The 13 agent tests in `tests/test_agent_service.py` mock Gemini decisions and the search tool. Coverage spans the ingestion pipeline, retrieval stages, hybrid fusion, reranking, the JSON and streaming ask paths, tool calling path, the agent loop, citation parsing, model fallback, prompt injection, conversation history, long-term memory, DOCX ingest, and error handling.
