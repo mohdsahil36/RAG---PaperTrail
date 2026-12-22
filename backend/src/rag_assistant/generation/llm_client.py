@@ -6,9 +6,10 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
-from rag_assistant.generation.system_prompts import EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT, SUMMARIZE_FACTS_PROMPT, SUMMARIZE_TURN_PROMPT
+from rag_assistant.generation.system_prompts import AGENT_SYSTEM_PROMPT, EXTRACT_FACTS_PROMPT, REWRITE_QUERY_PROMPT, SUMMARIZE_FACTS_PROMPT, SUMMARIZE_TURN_PROMPT
 
 from rag_assistant.models.conversation import ConversationTurn
+from rag_assistant.storage.vector_store import SearchResult
 
 ENV_PATH=Path(__file__).resolve().parents[3]/".env" # path to backend/.env , works from any folder we run the code from
 load_dotenv(ENV_PATH) # loads backend/.env into the environment , runs only once when the file is imported
@@ -280,6 +281,7 @@ def stream_answer(system_prompt:str,user_prompt:str):
             yield text
 
 # what Gemini reads to know what tools exist — no Python code is exposed, only this schema
+# SEARCH_TOOL version: v1
 SEARCH_TOOL = types.Tool(
     function_declarations=[
         types.FunctionDeclaration(
@@ -372,3 +374,69 @@ def answer_with_tool_result_and_context(question: str, model_content: types.Cont
     if not text:
         raise LLMError("Gemini returned an empty answer on the second turn")
     return text
+
+
+# agent decision message and reply checks version: v1
+def choose_next_action(user_query: str, last_results: list[SearchResult], tried_queries: list[str]) -> dict:
+    # ask Gemini for the next action: call a tool, or answer from the passages
+    # tool:   {"kind": "tool", "name": "search_documents", "args": {"query": "annual leave"}}
+    # answer: {"kind": "answer", "text": "Employees get 20 days [1]"}
+    passages = "\n\n".join(
+        f"[{i}] {chunk['heading']}\n{chunk['text']}"
+        for i, chunk in enumerate(last_results, start=1)
+    )
+    contents = (
+        f"Question: {user_query}\n"
+        f"Queries already tried: {', '.join(tried_queries) or 'none'}\n"
+        f"Passages from the latest search:\n{passages or 'none'}"
+    )
+    response = _call_with_fallback(
+        lambda model_name: _get_client().models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=AGENT_SYSTEM_PROMPT,  # agent rules: search, or answer from the passages with citations
+                temperature=TEMPERATURE,
+                max_output_tokens=MAX_OUTPUT_TOKENS,
+                tools=[SEARCH_TOOL],
+                tool_config=types.ToolConfig(
+                    function_calling_config=types.FunctionCallingConfig(mode=types.FunctionCallingConfigMode.AUTO)  # AUTO = Gemini may call a tool or answer in text
+                ),
+            ),
+        )
+    )
+    candidate = response.candidates[0] if response.candidates else None
+    model_content = candidate.content if candidate else None
+    parts = model_content.parts if model_content else None
+    if not parts:
+        raise LLMError("Gemini returned no next action")
+
+    # Look for a tool request in the reply
+    for part in parts: # parts contain the next action of the tool call
+        if part.function_call is None:
+            continue
+
+        name = part.function_call.name
+        args = dict(part.function_call.args or {})
+
+        if not isinstance(name, str) or not name.strip():
+            raise LLMError("Model returned a tool call with no name")
+
+        if name == "search_documents":
+            query = args.get("query")
+            if not isinstance(query, str) or not query.strip():
+                raise LLMError("search_documents needs a non-empty query")
+
+        return {"kind": "tool", "name": name, "args": args}
+
+    # No tool request, so read the text answer
+    text = ""
+    for part in parts:
+        if part.text:
+            text += part.text
+    text = text.strip()
+
+    if not text:
+        raise LLMError("Gemini returned neither a tool call nor an answer")
+
+    return {"kind": "answer", "text": text}

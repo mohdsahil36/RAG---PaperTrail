@@ -17,6 +17,7 @@ def _format_history(history:list[ConversationTurn])->str:
 
     return "\n".join(lines)
 
+# user prompt layout version: v1
 def _user_prompt(question:str,chunks:list[SearchResult],history:list[ConversationTurn]=[],memories:list[str]=[])->str:
     if not chunks:
         raise ValueError("No chunks received!")

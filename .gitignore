@@ -32,6 +32,10 @@ docs/
 
 # graphify graphs (auto-generated, not source)
 **/.graphify/
+graphify-out/
+
+# Local playground files
+playground/
 
 # Chroma vector store (runtime data, not source)
 backend/data/chroma/
