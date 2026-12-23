@@ -19,16 +19,16 @@ These choices shape every part of the system — worth reading before the diagra
 | **Hallucination control** | Service short-circuits before the LLM call if retrieval returns nothing |
 | **Citations** | Parsed from `[n]` markers, range-checked against retrieved chunk count — not model-reported |
 | **Citation validation** | JSON path: validated before response. Stream path: tokens sent live; citations validated on `done` event |
-| **Answer delivery** | Structured JSON (`POST /answer`), token-by-token SSE (`POST /answer/stream`), and tool-calling path (`POST /answer/tools`) |
+| **Answer delivery** | Structured JSON (`POST /answer`), token-by-token SSE (`POST /answer/stream`), tool-calling path (`POST /answer/tools`), and agent path (`POST /answer/agent`) |
 | **Tool calling** | Gemini rewrites the search query via a `FunctionDeclaration` on call 1; grounded answer generated on call 2 |
-| **Agent loop** | `run_agent` keeps state across steps and asks Gemini to request `search_documents` or return a cited answer. A repeated query skips the search and lets Gemini choose again while steps remain. Passages from earlier searches are kept, one per parent section. At most 3 steps. No HTTP route calls this loop yet |
+| **Agent loop** | `run_agent` keeps state across steps and asks Gemini to request `search_documents` or return a cited answer. A repeated query skips the search and lets Gemini choose again while steps remain. Passages from earlier searches are kept, one per parent section. At most 3 steps. Served by `POST /answer/agent`, which has no conversation memory |
 | **Model fallback** | `_call_with_fallback` wrapper swaps to `GEMINI_FALLBACK_MODEL` on 429 / 404 |
 | **Prompt injection** | `GROUNDING_RULES` explicitly marks passages as untrusted data; injection break-attempt test passes |
 | **Conversation history** | Last 10 turns stored in SQLite per session; injected into the prompt; history-aware query rewrite resolves pronouns before retrieval |
 | **Long-term memory** | Evicted turns are summarized by `summarize_turn`; if the summary is empty, `extract_facts` saves individual facts; newest-first injection capped at 4 items; best-effort — turns deleted even if memory saving fails |
 | **Multi-format ingest** | PDF and DOCX supported; routed by magic bytes in `file_loader.py`; identical chunking pipeline downstream |
 | **Evaluation** | Offline retrieval eval suite: Hit@5, MRR, latency per query; regression suite (7 live Gemini tests) |
-| **Tests** | 125 tests collected (118 offline + 7 live regression); Gemini and ChromaDB mocked in the offline agent and ask tests |
+| **Tests** | 128 tests collected (121 offline + 7 live regression); Gemini and ChromaDB mocked in the offline agent and ask tests |
 
 **Dense retrieval** uses sentence-transformer embeddings (MiniLM-L6-v2) stored in ChromaDB.  
 **BM25** is a classic keyword-based ranking function that complements dense search on exact or rare terms.  
@@ -178,7 +178,7 @@ backend/
     routes/         FastAPI route definitions
     schemas/        Pydantic models
     data/           conversations.db (SQLite) · chroma/ (vector store)
-  tests/            125 tests collected (118 offline · 7 live regression)
+  tests/            128 tests collected (121 offline · 7 live regression)
 frontend/           Next.js chat UI
 ```
 
@@ -203,7 +203,9 @@ Each new search adds its passages to the earlier ones. Passages are matched by `
 
 Still open for this loop:
 
-- No HTTP route calls `run_agent`.
+- `POST /answer/agent` ignores `session_id`, so the agent has no conversation memory.
+- The chat UI does not call the agent.
+- Answer quality can differ between runs of the same question. This is not measured yet.
 - The agent has one tool, `search_documents`.
 
 After the first agent is finished, evaluation with RAGAS is planned before the next agent-framework step. RAGAS is not installed.
@@ -267,4 +269,4 @@ Swagger UI: `http://127.0.0.1:8000/docs`
 cd backend && pytest
 ```
 
-118 tests pass offline (125 collected; 7 regression tests deselected by default). Run the live suite with `pytest -m regression`. The 16 agent tests in `tests/test_agent_service.py` mock Gemini decisions and the search tool. Coverage spans the ingestion pipeline, retrieval stages, hybrid fusion, reranking, the JSON and streaming ask paths, tool calling path, the agent loop, citation parsing, model fallback, prompt injection, conversation history, long-term memory, DOCX ingest, and error handling.
+121 tests pass offline (128 collected; 7 regression tests deselected by default). Run the live suite with `pytest -m regression`. The 19 agent tests in `tests/test_agent_service.py` mock Gemini decisions and the search tool. Coverage spans the ingestion pipeline, retrieval stages, hybrid fusion, reranking, the JSON and streaming ask paths, tool calling path, the agent loop, citation parsing, model fallback, prompt injection, conversation history, long-term memory, DOCX ingest, and error handling.

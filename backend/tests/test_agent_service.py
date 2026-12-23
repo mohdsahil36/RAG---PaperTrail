@@ -1,10 +1,16 @@
 from unittest import mock
 
+import pytest
+from fastapi.testclient import TestClient
+
 from rag_assistant.generation import llm_client
 from rag_assistant.generation.llm_client import LLMError, LLMResponse
 from rag_assistant.generation.system_prompts import NOT_FOUND_ANSWER
+from rag_assistant.main import app
 from rag_assistant.services import agent_service
 from rag_assistant.storage.vector_store import SearchResult
+
+client = TestClient(app)
 
 
 def make_result(heading: str, text: str, page: int) -> SearchResult:
@@ -229,15 +235,46 @@ def test_citation_outside_passages_is_not_found() -> None:
     assert result.sources == []
 
 
-# a failed decision call returns not found
-def test_decision_error_is_not_found() -> None:
+# a failed decision call raises, so the controller can report it
+def test_decision_error_is_raised() -> None:
     search = mock.Mock(return_value=[])
 
-    result = run_with([LLMError("Gemini returned no next action")], search)
+    with pytest.raises(LLMError):
+        run_with([LLMError("Gemini returned no next action")], search)
 
-    assert result.found is False
-    assert result.sources == []
     search.assert_not_called()
+
+
+# a failed final answer call raises too
+def test_step_cap_answer_error_is_raised() -> None:
+    chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
+    search = mock.Mock(return_value=chunks)
+
+    with mock.patch.object(agent_service, "generate_answer", side_effect=LLMError("boom")):
+        with pytest.raises(LLMError):
+            run_with([tool_call("leave one"), tool_call("leave two"), tool_call("leave three")], search)
+
+
+# POST /answer/agent returns the cited answer
+def test_agent_route_returns_cited_answer() -> None:
+    chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]
+    decisions = [tool_call("annual leave entitlement"), answer("Employees get 20 days [1].")]
+
+    with mock.patch.object(agent_service, "choose_next_action", side_effect=decisions), \
+            mock.patch.dict(agent_service.TOOLS, {"search_documents": mock.Mock(return_value=chunks)}):
+        response = client.post("/answer/agent", json={"question": "How many leaves can I take?", "k": 5})
+
+    assert response.status_code == 200
+    assert response.json()["found"] is True
+    assert response.json()["sources"][0]["page_number"] == 12
+
+
+# POST /answer/agent returns 503 when Gemini fails
+def test_agent_route_returns_503_when_llm_fails() -> None:
+    with mock.patch.object(agent_service, "choose_next_action", side_effect=LLMError("boom")):
+        response = client.post("/answer/agent", json={"question": "How many leaves can I take?", "k": 5})
+
+    assert response.status_code == 503
 
 
 # at the step limit, answer from stored passages when they answer the question

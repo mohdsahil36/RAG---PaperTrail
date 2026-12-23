@@ -1,4 +1,4 @@
-from rag_assistant.generation.llm_client import LLMError, choose_next_action, generate_answer
+from rag_assistant.generation.llm_client import choose_next_action, generate_answer
 from rag_assistant.generation.prompt_builder import build_prompt
 from rag_assistant.generation.system_prompts import NOT_FOUND_ANSWER
 from rag_assistant.models.agent_state import MAX_STEPS, AgentState
@@ -55,17 +55,13 @@ def run_agent(user_query:str, k:int, document_id:str | None)->AskResponse:
     # repeat the decision and the tool call for at most MAX_STEPS
     while state["step_count"]<MAX_STEPS:
         state["step_count"]+=1
-        # ask Gemini for the next action, using the stored state
-        try:
-            action = choose_next_action(
-                state["user_query"],
-                state["last_results"],
-                state["tried_queries"],
-                state["repeated_query"],
-            )
-        # stop if the decision call fails
-        except LLMError:
-            return _not_found(user_query)
+        # ask Gemini for the next action; LLMError goes up to the controller
+        action = choose_next_action(
+            state["user_query"],
+            state["last_results"],
+            state["tried_queries"],
+            state["repeated_query"],
+        )
 
         # return the answer only if it cites a stored passage
         if action["kind"] == "answer":
@@ -100,11 +96,7 @@ def run_agent(user_query:str, k:int, document_id:str | None)->AskResponse:
         return _not_found(user_query)
     
     system_prompt, user_prompt = build_prompt(user_query, state["last_results"])
-    try:
-        llm_response = generate_answer(system_prompt, user_prompt)
-    # stop if the final answer call fails
-    except LLMError:
-        return _not_found(user_query)
+    llm_response = generate_answer(system_prompt, user_prompt)
 
     # stop if the final answer says not found
     if not llm_response.found:
