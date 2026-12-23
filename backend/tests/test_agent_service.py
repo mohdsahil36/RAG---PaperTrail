@@ -255,6 +255,14 @@ def test_step_cap_answer_error_is_raised() -> None:
             run_with([tool_call("leave one"), tool_call("leave two"), tool_call("leave three")], search)
 
 
+# a Gemini failure inside the search is raised, not reported as not found
+def test_llm_error_inside_search_is_raised() -> None:
+    search = mock.Mock(side_effect=LLMError("429 quota"))
+
+    with pytest.raises(LLMError):
+        run_with([tool_call("annual leave entitlement")], search)
+
+
 # POST /answer/agent returns the cited answer
 def test_agent_route_returns_cited_answer() -> None:
     chunks = [make_result("Leave", "Employees get 20 days of annual leave.", 12)]

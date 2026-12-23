@@ -1,4 +1,4 @@
-from rag_assistant.generation.llm_client import choose_next_action, generate_answer
+from rag_assistant.generation.llm_client import LLMError, choose_next_action, generate_answer
 from rag_assistant.generation.prompt_builder import build_prompt
 from rag_assistant.generation.system_prompts import NOT_FOUND_ANSWER
 from rag_assistant.models.agent_state import MAX_STEPS, AgentState
@@ -82,6 +82,9 @@ def run_agent(user_query:str, k:int, document_id:str | None)->AskResponse:
         # run the tool that Gemini named
         try:
             results = TOOLS[name](query, k, document_id)
+        # a Gemini failure inside the search also goes up to the controller
+        except LLMError:
+            raise
         # stop if the tool fails
         except Exception:
             return _not_found(user_query)

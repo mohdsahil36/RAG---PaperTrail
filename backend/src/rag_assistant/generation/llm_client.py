@@ -281,12 +281,12 @@ def stream_answer(system_prompt:str,user_prompt:str):
             yield text
 
 # what Gemini reads to know what tools exist — no Python code is exposed, only this schema
-# SEARCH_TOOL version: v1
+# SEARCH_TOOL version: v2
 SEARCH_TOOL = types.Tool(
     function_declarations=[
         types.FunctionDeclaration(
             name="search_documents",  # Gemini sends this exact string back in function_call.name
-            description="Search the uploaded documents for passages relevant to the question. Always call this before answering.",  # Gemini reads this to decide whether to call the tool
+            description="Search the uploaded documents for passages relevant to a query.",  # Gemini reads this to decide whether to call the tool
             parameters=types.Schema(
                 type=types.Type.OBJECT,  # top-level shape is always OBJECT when you have named args
                 properties={
