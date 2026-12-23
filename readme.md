@@ -21,14 +21,14 @@ These choices shape every part of the system — worth reading before the diagra
 | **Citation validation** | JSON path: validated before response. Stream path: tokens sent live; citations validated on `done` event |
 | **Answer delivery** | Structured JSON (`POST /answer`), token-by-token SSE (`POST /answer/stream`), and tool-calling path (`POST /answer/tools`) |
 | **Tool calling** | Gemini rewrites the search query via a `FunctionDeclaration` on call 1; grounded answer generated on call 2 |
-| **Agent loop** | `run_agent` keeps state across steps and asks Gemini to request `search_documents` or return a cited answer. A repeated query skips the search and lets Gemini choose again while steps remain. At most 3 steps. No HTTP route calls this loop yet |
+| **Agent loop** | `run_agent` keeps state across steps and asks Gemini to request `search_documents` or return a cited answer. A repeated query skips the search and lets Gemini choose again while steps remain. Passages from earlier searches are kept, one per parent section. At most 3 steps. No HTTP route calls this loop yet |
 | **Model fallback** | `_call_with_fallback` wrapper swaps to `GEMINI_FALLBACK_MODEL` on 429 / 404 |
 | **Prompt injection** | `GROUNDING_RULES` explicitly marks passages as untrusted data; injection break-attempt test passes |
 | **Conversation history** | Last 10 turns stored in SQLite per session; injected into the prompt; history-aware query rewrite resolves pronouns before retrieval |
 | **Long-term memory** | Evicted turns are summarized by `summarize_turn`; if the summary is empty, `extract_facts` saves individual facts; newest-first injection capped at 4 items; best-effort — turns deleted even if memory saving fails |
 | **Multi-format ingest** | PDF and DOCX supported; routed by magic bytes in `file_loader.py`; identical chunking pipeline downstream |
 | **Evaluation** | Offline retrieval eval suite: Hit@5, MRR, latency per query; regression suite (7 live Gemini tests) |
-| **Tests** | 122 tests collected (115 offline + 7 live regression); Gemini and ChromaDB mocked in the offline agent and ask tests |
+| **Tests** | 125 tests collected (118 offline + 7 live regression); Gemini and ChromaDB mocked in the offline agent and ask tests |
 
 **Dense retrieval** uses sentence-transformer embeddings (MiniLM-L6-v2) stored in ChromaDB.  
 **BM25** is a classic keyword-based ranking function that complements dense search on exact or rare terms.  
@@ -178,7 +178,7 @@ backend/
     routes/         FastAPI route definitions
     schemas/        Pydantic models
     data/           conversations.db (SQLite) · chroma/ (vector store)
-  tests/            122 tests collected (115 offline · 7 live regression)
+  tests/            125 tests collected (118 offline · 7 live regression)
 frontend/           Next.js chat UI
 ```
 
@@ -195,13 +195,14 @@ frontend/           Next.js chat UI
 
 **Agent layer**
 
-The first agent loop is implemented in `run_agent` in `backend/src/rag_assistant/services/agent_service.py`. It keeps an `AgentState` with the question, step count, tried queries, latest passages, and a repeated query. On each step, `choose_next_action` asks Gemini to request the `search_documents` tool or to answer from the passages. The answer is returned only when it cites a stored passage.
+The first agent loop is implemented in `run_agent` in `backend/src/rag_assistant/services/agent_service.py`. It keeps an `AgentState` with the question, step count, tried queries, passages found so far, and a repeated query. On each step, `choose_next_action` asks Gemini to request the `search_documents` tool or to answer from the passages. The answer is returned only when it cites a stored passage.
 
 If Gemini requests a query that was already tried, the loop skips that search. While steps remain, Gemini is asked again, and the next decision message names the repeated query. The loop allows at most `MAX_STEPS = 3` steps. When the limit is reached and passages are stored, `generate_answer` writes a final answer from those passages, and the citations are checked.
 
+Each new search adds its passages to the earlier ones. Passages are matched by `parent_id`, or by `chunk_id` when there is no parent, so one section is not sent twice.
+
 Still open for this loop:
 
-- Each new search replaces `last_results`, so passages from an earlier search are not kept.
 - No HTTP route calls `run_agent`.
 - The agent has one tool, `search_documents`.
 
@@ -266,4 +267,4 @@ Swagger UI: `http://127.0.0.1:8000/docs`
 cd backend && pytest
 ```
 
-115 tests pass offline (122 collected; 7 regression tests deselected by default). Run the live suite with `pytest -m regression`. The 13 agent tests in `tests/test_agent_service.py` mock Gemini decisions and the search tool. Coverage spans the ingestion pipeline, retrieval stages, hybrid fusion, reranking, the JSON and streaming ask paths, tool calling path, the agent loop, citation parsing, model fallback, prompt injection, conversation history, long-term memory, DOCX ingest, and error handling.
+118 tests pass offline (125 collected; 7 regression tests deselected by default). Run the live suite with `pytest -m regression`. The 16 agent tests in `tests/test_agent_service.py` mock Gemini decisions and the search tool. Coverage spans the ingestion pipeline, retrieval stages, hybrid fusion, reranking, the JSON and streaming ask paths, tool calling path, the agent loop, citation parsing, model fallback, prompt injection, conversation history, long-term memory, DOCX ingest, and error handling.

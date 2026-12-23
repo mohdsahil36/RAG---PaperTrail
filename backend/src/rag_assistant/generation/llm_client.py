@@ -376,7 +376,7 @@ def answer_with_tool_result_and_context(question: str, model_content: types.Cont
     return text
 
 
-# agent decision message version: v2
+# agent decision message version: v3
 def choose_next_action(
     user_query: str,
     last_results: list[SearchResult],
@@ -391,7 +391,7 @@ def choose_next_action(
     contents = (
         f"Question: {user_query}\n"
         f"Queries already tried: {', '.join(tried_queries) or 'none'}\n"
-        f"Passages from the latest search:\n{passages or 'none'}"
+        f"Passages from all searches so far:\n{passages or 'none'}"
     )
     # tell Gemini that its last query was repeated, so it can choose another
     if repeated_query:

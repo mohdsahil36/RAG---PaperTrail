@@ -29,6 +29,18 @@ def _answer_from_results(question: str, text: str, chunks: list) -> AskResponse:
     ]
     return AskResponse(question=question, answer=text, found=True, sources=sources)
 
+# add new passages to old ones, e.g. [A, B] + [B, C] -> [A, B, C]
+def _merge_passages(old: list, new: list) -> list:
+    merged = list(old)
+    seen_ids = [passage["parent_id"] or passage["chunk_id"] for passage in old]
+    for passage in new:
+        # compare the parent id; use the chunk id when there is no parent
+        section_id = passage["parent_id"] or passage["chunk_id"]
+        if section_id not in seen_ids:
+            merged.append(passage)
+            seen_ids.append(section_id)
+    return merged
+
 # The agent keeps state and can search again after it sees the result
 def run_agent(user_query:str, k:int, document_id:str | None)->AskResponse:
     # starting state for this run
@@ -78,9 +90,9 @@ def run_agent(user_query:str, k:int, document_id:str | None)->AskResponse:
         except Exception:
             return _not_found(user_query)
 
-        # save the query and the latest passages for the next decision
+        # save the query and add the new passages to the earlier ones
         state["tried_queries"].append(query)
-        state["last_results"] = _enrich_with_parent_text(results)
+        state["last_results"] = _merge_passages(state["last_results"], _enrich_with_parent_text(results))
         state["repeated_query"] = ""  # clear the repeat note after a new search
 
     # step limit reached: answer from the stored passages if they answer the question

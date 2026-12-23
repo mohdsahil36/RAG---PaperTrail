@@ -169,6 +169,42 @@ def test_repeated_query_on_last_step_answers_from_stored_passages() -> None:
     fake_answer.assert_called_once()
 
 
+# passages from the first search are still there after the second
+def test_second_search_keeps_the_first_passage() -> None:
+    entitlement = make_result("Leave", "Employees get 20 days of annual leave.", 12)
+    carry_over = make_result("Carry over", "Five days can be carried over.", 14)
+    search = mock.Mock(side_effect=[[entitlement], [carry_over]])
+
+    result = run_with(
+        [
+            tool_call("annual leave entitlement"),
+            tool_call("leave carry over"),
+            answer("You get 20 days [1] and can carry over five [2]."),
+        ],
+        search,
+    )
+
+    assert result.found is True
+    assert [source.page_number for source in result.sources] == [12, 14]
+
+
+# the same chunk is stored once
+def test_merge_skips_a_chunk_already_stored() -> None:
+    chunk = make_result("Leave", "Employees get 20 days of annual leave.", 12)
+
+    assert agent_service._merge_passages([chunk], [chunk]) == [chunk]
+
+
+# two chunks that carry the same parent section are stored once
+def test_merge_keeps_one_passage_per_parent_section() -> None:
+    first = {**make_result("Leave", "Full leave section.", 12), "parent_id": "leave"}
+    second = {**make_result("Leave", "Full leave section.", 13), "parent_id": "leave"}
+
+    # both within one search, and across two searches
+    assert agent_service._merge_passages([], [first, second]) == [first]
+    assert agent_service._merge_passages([first], [second]) == [first]
+
+
 # a search error returns not found
 def test_tool_failure_is_not_found() -> None:
     search = mock.Mock(side_effect=RuntimeError("search failed"))

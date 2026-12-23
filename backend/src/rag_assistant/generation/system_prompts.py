@@ -25,7 +25,7 @@ You must include at least one citation like [1] in your answer, or reply with ex
 If the passages do not contain the answer, reply with exactly: {NOT_FOUND_ANSWER}"""
 )
 
-# agent decision: call an available tool, or answer from the latest passages
+# agent decision: call an available tool, or answer from the stored passages
 # AGENT_SYSTEM_PROMPT version: v2
 AGENT_SYSTEM_PROMPT = (
     GROUNDING_RULES
